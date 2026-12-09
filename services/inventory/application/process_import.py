@@ -28,11 +28,28 @@ class ProcessDecision:
     retry_ms: int | None = None
 
 
-def _event(job_id: UUID, status: str, created_count: int, message: str | None) -> Payload:
+def _category_names_from_rows(rows: list[dict[str, str]]) -> list[str]:
+    seen: dict[str, str] = {}
+    for row in rows:
+        name = row.get("category", "").strip()
+        if not name:
+            continue
+        seen.setdefault(name.casefold(), name)
+    return list(seen.values())
+
+
+def _event(
+    job_id: UUID,
+    status: str,
+    created_count: int,
+    message: str | None,
+    skipped_count: int = 0,
+) -> Payload:
     return {
         "job_id": str(job_id),
         "status": status,
         "created_count": created_count,
+        "skipped_count": skipped_count,
         "message": message,
     }
 
@@ -64,26 +81,30 @@ async def process_import_job(
     try:
         data = store.open(stored_name).read_bytes()
         rows = parse_spreadsheet(data, original_name)
-        categories = {
-            item.name.casefold(): item.id for item in await products.list_categories(tenant_id)
-        }
+        categories = await products.ensure_category_names(
+            tenant_id,
+            _category_names_from_rows(rows),
+        )
         units: dict[str, UUID] = {}
         for item in await products.list_units(tenant_id):
             units[item.name.casefold()] = item.id
             units[item.symbol.casefold()] = item.id
         commands = commands_for_rows(tenant_id, rows, categories, units)
-        created_count = await products.add_many(commands)
+        created_count, skipped_count = await products.add_many_from_import(commands)
         await jobs.complete(job_id, created_count)
     except Exception as exc:
         action, delay, message = next_attempt(attempts, exc)
         if action == "fail":
             await jobs.fail(job_id, message)
             store.delete(stored_name)
-            await events.publish(tenant_id, _event(job_id, "failed", 0, message))
+            await events.publish(tenant_id, _event(job_id, "failed", 0, message, 0))
             return ProcessDecision()
         await jobs.record_attempt(job_id, attempts + 1)
         return ProcessDecision(retry_ms=delay)
 
     store.delete(stored_name)
-    await events.publish(tenant_id, _event(job_id, "completed", created_count, None))
+    await events.publish(
+        tenant_id,
+        _event(job_id, "completed", created_count, None, skipped_count),
+    )
     return ProcessDecision()

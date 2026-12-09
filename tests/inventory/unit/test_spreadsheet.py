@@ -4,25 +4,21 @@ from uuid import UUID
 from openpyxl import Workbook
 
 from services.inventory.domain.errors import DomainError
-from services.inventory.domain.spreadsheet import commands_for_rows, parse_spreadsheet
+from services.inventory.domain.spreadsheet import MAX_ROWS, commands_for_rows, parse_spreadsheet
 
 TENANT = UUID("11111111-1111-1111-1111-111111111111")
 CATEGORY = UUID("33333333-3333-3333-3333-333333333302")
 UNIT = UUID("22222222-2222-2222-2222-222222222201")
 
 
-def test_csv_requires_name_and_sku_and_rejects_a_duplicate() -> None:
+def test_csv_requires_name_and_sku() -> None:
     rows = parse_spreadsheet(
         b"name,sku,selling_price\nPen,SKU-1,12.5\n",
         "products.csv",
     )
     assert rows[0]["sku"] == "SKU-1"
-    try:
-        parse_spreadsheet(b"name,sku\nPen,SKU-1\nPencil,SKU-1\n", "products.csv")
-    except DomainError as exc:
-        assert "duplicated" in exc.message
-    else:
-        raise AssertionError("duplicate sku was accepted")
+    duplicate_rows = parse_spreadsheet(b"name,sku\nPen,SKU-1\nPencil,SKU-1\n", "products.csv")
+    assert len(duplicate_rows) == 2
     try:
         parse_spreadsheet(b"title,code\nPen,SKU-1\n", "products.csv")
     except DomainError as exc:
@@ -52,6 +48,16 @@ def test_xlsx_row_uses_category_and_unit_names() -> None:
     assert commands[0].track_inventory is False
 
 
+def test_rejects_more_than_max_rows() -> None:
+    lines = ["name,sku"] + [f"Item {index},SKU-{index}" for index in range(MAX_ROWS + 1)]
+    try:
+        parse_spreadsheet("\n".join(lines).encode(), "products.csv")
+    except DomainError as exc:
+        assert str(MAX_ROWS) in exc.message
+    else:
+        raise AssertionError("too many rows was accepted")
+
+
 def test_unknown_category_is_reported_with_its_row() -> None:
     try:
         commands_for_rows(
@@ -61,6 +67,6 @@ def test_unknown_category_is_reported_with_its_row() -> None:
             {},
         )
     except DomainError as exc:
-        assert exc.message == "row 4: category was not found"
+        assert exc.message == 'row 4: category "Missing" was not found'
     else:
         raise AssertionError("unknown category was accepted")

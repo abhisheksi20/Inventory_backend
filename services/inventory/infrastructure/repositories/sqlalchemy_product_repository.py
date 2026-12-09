@@ -279,21 +279,62 @@ class SqlAlchemyProductRepository:
         return _to_product(stored)
 
     async def add_many(self, commands: list[CreateProductCommand]) -> int:
+        created, _skipped = await self.add_many_from_import(commands)
+        return created
+
+    async def add_many_from_import(
+        self,
+        commands: list[CreateProductCommand],
+    ) -> tuple[int, int]:
         if not commands:
             raise DomainError("spreadsheet has no products")
+        tenant_id = commands[0].tenant_id
+        existing_skus, existing_barcodes = await self._product_identity_keys(tenant_id)
+        seen_skus: set[str] = set()
+        seen_barcodes: set[str] = set()
+        created = 0
+        skipped = 0
         try:
             for command in commands:
-                await self._stage_product(command)
-        except IntegrityError as exc:
-            await self._session.rollback()
-            conflict = _conflict_from_integrity(exc)
-            if conflict is None:
-                raise
-            raise conflict from exc
+                if command.tenant_id != tenant_id:
+                    raise DomainError("import batch tenant mismatch")
+                sku_key = command.sku.casefold()
+                if sku_key in existing_skus or sku_key in seen_skus:
+                    skipped += 1
+                    continue
+                barcode_key = command.barcode.casefold() if command.barcode else None
+                if barcode_key is not None and (
+                    barcode_key in existing_barcodes or barcode_key in seen_barcodes
+                ):
+                    skipped += 1
+                    continue
+                async with self._session.begin_nested():
+                    try:
+                        await self._stage_product(command)
+                    except IntegrityError as exc:
+                        conflict = _conflict_from_integrity(exc)
+                        if conflict is None:
+                            raise
+                        skipped += 1
+                        continue
+                seen_skus.add(sku_key)
+                if barcode_key is not None:
+                    seen_barcodes.add(barcode_key)
+                created += 1
         except DomainError:
             await self._session.rollback()
             raise
-        return len(commands)
+        await self._session.commit()
+        return created, skipped
+
+    async def _product_identity_keys(self, tenant_id: UUID) -> tuple[set[str], set[str]]:
+        stmt = select(ProductModel.sku, ProductModel.barcode).where(
+            ProductModel.tenant_id == tenant_id,
+        )
+        rows = (await self._session.execute(stmt)).all()
+        skus = {row[0].casefold() for row in rows}
+        barcodes = {row[1].casefold() for row in rows if row[1]}
+        return skus, barcodes
 
     async def list_active_names(self, tenant_id: UUID) -> list[tuple[UUID, str, str]]:
         stmt = select(ProductModel.id, ProductModel.name, ProductModel.sku).where(
@@ -640,6 +681,41 @@ class SqlAlchemyProductRepository:
         )
         rows = (await self._session.scalars(stmt)).all()
         return [CategorySummary(id=row.id, name=row.name) for row in rows]
+
+    async def ensure_category_names(self, tenant_id: UUID, names: list[str]) -> dict[str, UUID]:
+        """Resolve category names for import; create any that are missing for the tenant."""
+
+        categories = {
+            item.name.casefold(): item.id for item in await self.list_categories(tenant_id)
+        }
+        now = datetime.now(UTC)
+        pending = False
+        for raw in names:
+            command = CreateCategoryCommand(tenant_id=tenant_id, name=raw)
+            key = command.name.casefold()
+            if key in categories:
+                continue
+            categories[key] = uuid4()
+            self._session.add(
+                CategoryModel(
+                    id=categories[key],
+                    tenant_id=tenant_id,
+                    name=command.name,
+                    created_at=now,
+                    updated_at=now,
+                )
+            )
+            pending = True
+        if pending:
+            try:
+                await self._session.flush()
+            except IntegrityError as exc:
+                await self._session.rollback()
+                conflict = _conflict_from_integrity(exc)
+                if conflict is None:
+                    raise
+                raise conflict from exc
+        return categories
 
     async def list_units(self, tenant_id: UUID) -> list[UnitSummary]:
         stmt = (

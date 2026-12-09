@@ -11,7 +11,7 @@ from services.inventory.domain.commands.create_product import CreateProductComma
 from services.inventory.domain.errors import DomainError
 
 MAX_SPREADSHEET_BYTES = 5 * 1024 * 1024
-MAX_ROWS = 500
+MAX_ROWS = 5000
 _REQUIRED = ("name", "sku")
 
 
@@ -101,7 +101,6 @@ def _rows(headers: list[str], records: list[list[str]]) -> list[dict[str, str]]:
     if any(column not in headers for column in _REQUIRED):
         raise DomainError("spreadsheet must include name and sku columns")
     parsed: list[dict[str, str]] = []
-    seen: set[str] = set()
     for offset, values in enumerate(records, start=2):
         if not any(value.strip() for value in values):
             continue
@@ -110,17 +109,12 @@ def _rows(headers: list[str], records: list[list[str]]) -> list[dict[str, str]]:
             for index, header in enumerate(headers)
             if header and index < len(values)
         }
-        sku = item.get("sku", "").casefold()
-        if sku and sku in seen:
-            raise DomainError(f"row {offset}: sku is duplicated in the spreadsheet")
-        if sku:
-            seen.add(sku)
         item["_row"] = str(offset)
         parsed.append(item)
     if not parsed:
         raise DomainError("spreadsheet has no products")
     if len(parsed) > MAX_ROWS:
-        raise DomainError("spreadsheet can have at most 500 products")
+        raise DomainError(f"spreadsheet can have at most {MAX_ROWS} products")
     return parsed
 
 
@@ -149,7 +143,7 @@ def _lookup(label: str, values: dict[str, UUID], field: str) -> UUID | None:
         return None
     found = values.get(cleaned.casefold())
     if found is None:
-        raise DomainError(f"{field} was not found")
+        raise DomainError(f'{field} "{cleaned}" was not found')
     return found
 
 

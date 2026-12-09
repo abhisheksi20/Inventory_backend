@@ -363,6 +363,47 @@ async def test_category_is_visible_only_to_its_tenant(session) -> None:
 
 
 @pytest.mark.asyncio
+async def test_ensure_category_names_creates_missing_categories_for_import(session) -> None:
+    from services.inventory.domain.spreadsheet import commands_for_rows
+
+    repository = SqlAlchemyProductRepository(session)
+    await repository.add_category(CreateCategoryCommand(tenant_id=TENANT_A, name="Pantry"))
+    mapping = await repository.ensure_category_names(TENANT_A, ["Grocery", "Pantry", "grocery"])
+    assert "grocery" in mapping
+    assert "pantry" in mapping
+    rows = [
+        {
+            "_row": "2",
+            "name": "Rice",
+            "sku": "SKU-RICE",
+            "category": "Grocery",
+            "track_inventory": "yes",
+        },
+    ]
+    commands = commands_for_rows(TENANT_A, rows, mapping, {})
+    assert commands[0].category_id == mapping["grocery"]
+    await repository.add_many(commands)
+    categories = await repository.list_categories(TENANT_A)
+    assert sorted(item.name for item in categories) == ["Grocery", "Pantry"]
+
+
+@pytest.mark.asyncio
+async def test_import_skips_rows_with_existing_sku_or_barcode(session) -> None:
+    repository = SqlAlchemyProductRepository(session)
+    await repository.add(_command(sku="SKU-EXIST", barcode="8901000000001"))
+    created, skipped = await repository.add_many_from_import(
+        [
+            _command(sku="SKU-EXIST", barcode="8901000000099", name="Duplicate sku"),
+            _command(sku="SKU-NEW-1", barcode="8901000000001", name="Duplicate barcode"),
+            _command(sku="SKU-NEW-2", barcode="8901000000002", name="Fresh product"),
+            _command(sku="SKU-NEW-2", barcode="8901000000003", name="Duplicate in file"),
+        ],
+    )
+    assert created == 1
+    assert skipped == 3
+
+
+@pytest.mark.asyncio
 async def test_product_stores_note_and_rejects_another_tenants_tag(session, tmp_path: Path) -> None:
     repository = SqlAlchemyProductRepository(session)
     own_tag = await repository.add_tag(CreateTagCommand(tenant_id=TENANT_A, name="Clearance"))

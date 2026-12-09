@@ -75,20 +75,39 @@ Both lists contain only rows for the gateway tenant.
 
 `POST /api/v1/inventory/tags` with `{ "name" }` creates a tag. A duplicate name returns 409.
 
-Create product also accepts `note` and `tag_ids`. A category or tag from another tenant is a validation error. Product objects include `note`, `tags`, and `media`. Each media item is `{ "id", "content_type", "url" }` where `url` is `/api/v1/inventory/media/{id}`.
+### Single-product create and update (application)
+
+The product form and `POST` / `PUT` `/api/v1/inventory/products` use `category_id` and `unit_id` (UUIDs, or null). Categories, units, and tags must already exist for the gateway tenant before you link them (create categories with `POST /categories`, and tags with `POST /tags`). Bulk spreadsheet import does not use these fields; it uses name columns instead (see **Bulk import** below).
+
+Create and update also accept `note` and `tag_ids`. A category, unit, or tag from another tenant is a validation error. Product objects include `note`, `tags`, and `media`. Each media item is `{ "id", "content_type", "url" }` where `url` is `/api/v1/inventory/media/{id}`.
 
 `POST /api/v1/inventory/products/{id}/media` accepts one JPEG, PNG, or WebP file, at most 5 MB, and returns the image immediately. A product can have 5 images. New images are stored in Cloudinary. `GET /api/v1/inventory/media/{id}` returns the file, or redirects to Cloudinary, after the gateway checks the tenant. The browser does not send a tenant id.
 
-`GET /api/v1/inventory/imports/sample` returns the product import spreadsheet template as `product-import-sample.csv` (`text/csv`). The first row lists the supported columns; edit the sample rows or add your own, then upload the file with `POST /api/v1/inventory/imports`.
+## Bulk import
 
-`POST /api/v1/inventory/imports` accepts one Excel workbook or UTF-8 CSV, at most 5 MB and 500 products. The first row must include `name` and `sku`. Optional columns are `barcode`, `description`, `note`, `category`, `unit`, `purchase_price`, `selling_price`, `opening_stock`, `low_stock_threshold`, and `track_inventory`. Category and unit are matched by name for the gateway tenant, and unit may also match its symbol. The response is `202` with `{ "id", "status": "accepted" }`. A file that cannot be read is rejected before it is queued.
+Spreadsheet import is separate from single-product create. It does not accept `category_id`, `unit_id`, or `tag_ids`.
 
-`GET /api/v1/inventory/imports/events` is a server-sent event stream for the gateway tenant. A finished import arrives as `event: import` with `status` `completed` and `created_count`. A rejected sheet arrives with `status` `failed` and `message`. The queue message contains only the job id. A bad sheet is not retried. A temporary failure waits 5 seconds, then 30 seconds, then 2 minutes, and stops after 5 attempts.
+`GET /api/v1/inventory/imports/sample` returns the template as `product-import-sample.csv` (`text/csv`). The first row lists the supported columns; edit the sample rows or add your own, then upload with `POST /api/v1/inventory/imports`.
+
+`POST /api/v1/inventory/imports` accepts one Excel workbook or UTF-8 CSV, at most 5 MB and 5000 products. The first row must include `name` and `sku`. Optional columns are `barcode`, `description`, `note`, `category`, `unit`, `purchase_price`, `selling_price`, `opening_stock`, `low_stock_threshold`, and `track_inventory`.
+
+- **`category`** — optional text. Matched case-insensitively to an existing category name for the gateway tenant. If the cell is not empty and no category matches, a new category is created with that name, then the product is linked to it. Empty cells leave the product uncategorized.
+- **`unit`** — optional text. Matched case-insensitively to an existing unit name or symbol. If the cell is not empty and nothing matches, the import fails for that sheet. Units are not created from the file; create units in the catalog first or leave the cell empty.
+
+**Duplicates (bulk only):** For each row, if a product with the same **SKU** or **barcode** (when the cell is not empty) already exists for the tenant, or the same SKU or barcode appeared earlier in the file, that row is **skipped** and the rest of the import continues. This differs from `POST /products`, which returns 409 for a duplicate SKU or barcode. Other row errors (invalid unit, bad `track_inventory`, and so on) still fail the whole import.
+
+The response is `202` with `{ "id", "status": "accepted" }`. A file that cannot be read is rejected before it is queued.
+
+`GET /api/v1/inventory/imports/events` is a server-sent event stream for the gateway tenant. The client should open this stream before uploading the file. A finished import arrives as `event: import` with `status` `completed`, `created_count`, and `skipped_count`. A rejected sheet arrives with `status` `failed` and `message`. The queue message contains only the job id. A bad sheet is not retried. A temporary failure waits 5 seconds, then 30 seconds, then 2 minutes, and stops after 5 attempts.
+
+## Document capture
 
 `POST /api/v1/inventory/documents` accepts one photo (JPEG, PNG, or WebP) or a PDF, at most 5 MB. A photo is read on the server. A PDF must contain selectable text; the first three pages are used. The response is a draft, `{ "rows": [{ "name", "quantity", "purchase_price", "selling_price", "sku", "match" }] }`. `match` is `{ "id", "name", "sku" }` when the line name or code equals one active product, and null otherwise. Nothing is saved by this request.
+
+`POST /api/v1/inventory/documents/confirm` saves the reviewed rows. Each row has `action` of `create`, `add_stock`, or `skip`. `create` inserts a product with the row quantity as opening stock. `add_stock` requires `product_id` and a quantity above zero, increases current stock, and records a purchase movement. A positive purchase or selling price on an existing product replaces that price. The response is `{ "created_count", "stocked_count" }`. The whole request is saved together, or not at all.
+
+## Stock
 
 `GET /api/v1/inventory/low-stock` returns active products that track stock and whose current stock is at or below the low-stock threshold.
 
 `POST /api/v1/inventory/stock-counts` with `{ "product_id": "uuid", "counted": "12", "reason": "shelf count" }` sets current stock to the counted quantity. The product must track inventory. A count that matches current stock writes no movement. A difference writes an adjustment with the reason.
-
-`POST /api/v1/inventory/documents/confirm` saves the reviewed rows. Each row has `action` of `create`, `add_stock`, or `skip`. `create` inserts a product with the row quantity as opening stock. `add_stock` requires `product_id` and a quantity above zero, increases current stock, and records a purchase movement. A positive purchase or selling price on an existing product replaces that price. The response is `{ "created_count", "stocked_count" }`. The whole request is saved together, or not at all.

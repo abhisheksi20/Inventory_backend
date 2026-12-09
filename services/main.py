@@ -8,12 +8,15 @@ from services.bootstrap.config import get_settings
 
 def main() -> None:
     settings = get_settings()
+    reload = settings.environment.lower() == "development"
     uvicorn.run(
-        create_app(settings),
+        "services.bootstrap.app:create_app",
+        factory=True,
         host=settings.http_host,
         port=settings.http_port,
         log_config=None,
         access_log=False,
+        reload=reload,
     )
 
 

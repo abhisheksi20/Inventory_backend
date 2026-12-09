@@ -79,6 +79,8 @@ Create product also accepts `note` and `tag_ids`. A category or tag from another
 
 `POST /api/v1/inventory/products/{id}/media` accepts one JPEG, PNG, or WebP file, at most 5 MB, and returns the image immediately. A product can have 5 images. New images are stored in Cloudinary. `GET /api/v1/inventory/media/{id}` returns the file, or redirects to Cloudinary, after the gateway checks the tenant. The browser does not send a tenant id.
 
+`GET /api/v1/inventory/imports/sample` returns the product import spreadsheet template as `product-import-sample.csv` (`text/csv`). The first row lists the supported columns; edit the sample rows or add your own, then upload the file with `POST /api/v1/inventory/imports`.
+
 `POST /api/v1/inventory/imports` accepts one Excel workbook or UTF-8 CSV, at most 5 MB and 500 products. The first row must include `name` and `sku`. Optional columns are `barcode`, `description`, `note`, `category`, `unit`, `purchase_price`, `selling_price`, `opening_stock`, `low_stock_threshold`, and `track_inventory`. Category and unit are matched by name for the gateway tenant, and unit may also match its symbol. The response is `202` with `{ "id", "status": "accepted" }`. A file that cannot be read is rejected before it is queued.
 
 `GET /api/v1/inventory/imports/events` is a server-sent event stream for the gateway tenant. A finished import arrives as `event: import` with `status` `completed` and `created_count`. A rejected sheet arrives with `status` `failed` and `message`. The queue message contains only the job id. A bad sheet is not retried. A temporary failure waits 5 seconds, then 30 seconds, then 2 minutes, and stops after 5 attempts.

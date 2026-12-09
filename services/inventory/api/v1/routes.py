@@ -1,15 +1,17 @@
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Annotated, Literal
 from uuid import UUID
 
 import httpx
 import redis.asyncio as redis
 from fastapi import APIRouter, Depends, File, Query, Request, UploadFile
-from fastapi.responses import JSONResponse, RedirectResponse, Response, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from pydantic import BaseModel
 
 from services.bootstrap.config import Settings
+from services.bootstrap.paths import REPO_ROOT
 from services.bootstrap.dependencies import get_catalog_api, get_tenant_id
 from services.bootstrap.errors import AppError
 from services.inventory.api.schemas import (
@@ -32,6 +34,8 @@ from services.inventory.api.schemas import (
 from services.inventory.application.catalog_api import CatalogApi
 
 router = APIRouter(prefix="/api/v1/inventory", tags=["inventory"])
+
+PRODUCT_IMPORT_SAMPLE_PATH = REPO_ROOT / "docs" / "samples" / "product-import-sample.csv"
 
 
 def build_list_params(
@@ -239,6 +243,25 @@ async def stock_count(
             json=body.model_dump(mode="json"),
         )
     return JSONResponse(content=_inventory_json(response))
+
+
+@router.get("/imports/sample")
+async def download_import_sample(
+    tenant_id: Annotated[UUID, Depends(get_tenant_id)],
+) -> FileResponse:
+    del tenant_id
+    path = Path(PRODUCT_IMPORT_SAMPLE_PATH)
+    if not path.is_file():
+        raise AppError(
+            code="NOT_FOUND",
+            message="Product import sample is unavailable",
+            status_code=404,
+        )
+    return FileResponse(
+        path,
+        media_type="text/csv; charset=utf-8",
+        filename="product-import-sample.csv",
+    )
 
 
 @router.post("/imports", response_model=ImportAccepted, status_code=202)

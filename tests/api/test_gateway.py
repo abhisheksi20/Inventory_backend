@@ -125,6 +125,24 @@ async def _client(app):
 
 
 @pytest.mark.asyncio
+async def test_download_product_import_sample() -> None:
+    app = create_app(
+        _settings(),
+        catalog_api=FakeInventory(),
+        check_redis=_ok,
+        check_database=_ok,
+        start_worker=False,
+    )
+    async with await _client(app) as client:
+        response = await client.get("/api/v1/inventory/imports/sample")
+    assert response.status_code == 200
+    assert "text/csv" in response.headers.get("content-type", "")
+    body = response.text
+    assert body.startswith("name,sku,")
+    assert "SKU-SAMPLE-001" in body
+
+
+@pytest.mark.asyncio
 async def test_health() -> None:
     app = create_app(
         _settings(),

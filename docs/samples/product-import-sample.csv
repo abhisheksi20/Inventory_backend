@@ -1,0 +1,4 @@
+name,sku,barcode,description,note,category,unit,purchase_price,selling_price,opening_stock,low_stock_threshold,track_inventory
+Sample Notebook,SKU-SAMPLE-001,8901000000011,A5 ruled notebook,Check the binding,Stationery,pcs,20,45,12,5,yes
+Sample Shirt,SKU-SAMPLE-002,8901000000012,Cotton casual shirt,,Apparel,pcs,250,499,8,2,yes
+Sample Marker,SKU-SAMPLE-003,,,Sold as a set,Stationery,Pieces,15,30,0,0,no

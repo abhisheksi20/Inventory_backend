@@ -1,0 +1,1 @@
+"""Vyapaar backend application package (inventory, billing, bootstrap)."""

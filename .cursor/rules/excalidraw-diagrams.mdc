@@ -1,0 +1,12 @@
+---
+description: Save every diagram as an Excalidraw file
+alwaysApply: true
+---
+
+# Diagrams are Excalidraw files
+
+When a diagram is needed (architecture, sequence, flow, schema, or any other drawing), create a `.excalidraw` file. Do not use Mermaid, ASCII art, or an image as the diagram.
+
+- Put the file in `docs/diagrams/` in the repo it belongs to. Name it in kebab-case, for example `docs/diagrams/inventory-create-flow.excalidraw`.
+- The file is Excalidraw JSON: `type` is `"excalidraw"`, `version` is `2`, and `elements`, `appState`, and `files` are present. Draw real elements (rectangles, text, arrows), not an empty scene.
+- A short caption in chat or markdown may point at the file. The drawing itself stays in the `.excalidraw` file.

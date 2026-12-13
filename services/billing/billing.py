@@ -13,11 +13,14 @@ from services.billing.inventory_client import InventoryClient, InventoryError
 from services.billing.models import (
     BillLineModel,
     BillModel,
+    CountryGstRateModel,
     CreditNoteModel,
     CustomerModel,
     GstRateModel,
     SellerProfileModel,
 )
+
+DEFAULT_COUNTRY_CODE = "IN"
 from services.billing.tax import money, rupees, split_tax
 
 
@@ -33,6 +36,13 @@ def _text(value: object, field: str, limit: int, required: bool = False) -> str:
         raise BillingError(f"{field} is required")
     if len(cleaned) > limit:
         raise BillingError(f"{field} must be at most {limit} characters")
+    return cleaned
+
+
+def _country_code(value: object) -> str:
+    cleaned = str(value or DEFAULT_COUNTRY_CODE).strip().upper()
+    if len(cleaned) != 2 or not cleaned.isalpha():
+        raise BillingError("country must be a 2-letter code")
     return cleaned
 
 
@@ -86,6 +96,7 @@ async def get_profile(session: AsyncSession, tenant_id: UUID) -> SellerProfileMo
             address="",
             state="",
             phone="",
+            country_code=DEFAULT_COUNTRY_CODE,
             gstin="",
             invoice_prefix="INV",
             terms="",
@@ -103,6 +114,7 @@ async def save_profile(session: AsyncSession, tenant_id: UUID, body: dict) -> Se
     profile.address = _text(body.get("address"), "address", 2000)
     profile.state = _text(body.get("state"), "state", 80)
     profile.phone = _text(body.get("phone"), "phone", 20)
+    profile.country_code = _country_code(body.get("country_code"))
     profile.gstin = _text(body.get("gstin"), "gstin", 15).upper()
     prefix = _text(body.get("invoice_prefix"), "invoice prefix", 16) or "INV"
     profile.invoice_prefix = prefix
@@ -111,7 +123,39 @@ async def save_profile(session: AsyncSession, tenant_id: UUID, body: dict) -> Se
     return profile
 
 
+async def list_country_rates(
+    session: AsyncSession,
+    country_code: str,
+) -> list[CountryGstRateModel]:
+    code = _country_code(country_code)
+    return list(
+        (
+            await session.scalars(
+                select(CountryGstRateModel)
+                .where(CountryGstRateModel.country_code == code)
+                .order_by(CountryGstRateModel.sort_order, CountryGstRateModel.percent)
+            )
+        ).all()
+    )
+
+
+async def ensure_tenant_gst_rates(session: AsyncSession, tenant_id: UUID) -> None:
+    existing = await session.scalar(
+        select(GstRateModel.id).where(GstRateModel.tenant_id == tenant_id).limit(1)
+    )
+    if existing is not None:
+        return
+    profile = await get_profile(session, tenant_id)
+    catalog = await list_country_rates(session, profile.country_code)
+    if not catalog:
+        return
+    for row in catalog:
+        session.add(GstRateModel(id=uuid4(), tenant_id=tenant_id, percent=row.percent))
+    await session.commit()
+
+
 async def list_rates(session: AsyncSession, tenant_id: UUID) -> list[GstRateModel]:
+    await ensure_tenant_gst_rates(session, tenant_id)
     return list(
         (
             await session.scalars(
@@ -180,17 +224,56 @@ def _like(value: str) -> str:
     return f"%{escaped}%"
 
 
+def _customer_fields(body: dict) -> dict[str, str]:
+    return {
+        "name": _text(body.get("name"), "name", 200, required=True),
+        "phone": _text(body.get("phone"), "phone", 20),
+        "address": _text(body.get("address"), "address", 2000),
+        "state": _text(body.get("state"), "state", 80),
+        "gstin": _text(body.get("gstin"), "gstin", 15).upper(),
+    }
+
+
+async def get_customer(
+    session: AsyncSession,
+    tenant_id: UUID,
+    customer_id: UUID,
+) -> CustomerModel:
+    customer = await session.get(CustomerModel, customer_id)
+    if customer is None or customer.tenant_id != tenant_id:
+        raise BillingError("customer was not found")
+    return customer
+
+
 async def add_customer(session: AsyncSession, tenant_id: UUID, body: dict) -> CustomerModel:
+    fields = _customer_fields(body)
     customer = CustomerModel(
         id=uuid4(),
         tenant_id=tenant_id,
-        name=_text(body.get("name"), "name", 200, required=True),
-        phone=_text(body.get("phone"), "phone", 20),
-        address=_text(body.get("address"), "address", 2000),
-        state=_text(body.get("state"), "state", 80),
-        gstin=_text(body.get("gstin"), "gstin", 15).upper(),
+        name=fields["name"],
+        phone=fields["phone"],
+        address=fields["address"],
+        state=fields["state"],
+        gstin=fields["gstin"],
     )
     session.add(customer)
+    await session.commit()
+    return customer
+
+
+async def update_customer(
+    session: AsyncSession,
+    tenant_id: UUID,
+    customer_id: UUID,
+    body: dict,
+) -> CustomerModel:
+    customer = await get_customer(session, tenant_id, customer_id)
+    fields = _customer_fields(body)
+    customer.name = fields["name"]
+    customer.phone = fields["phone"]
+    customer.address = fields["address"]
+    customer.state = fields["state"]
+    customer.gstin = fields["gstin"]
     await session.commit()
     return customer
 

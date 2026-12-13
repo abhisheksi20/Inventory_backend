@@ -13,6 +13,7 @@ from services.billing.billing import (
     BillingError,
     add_customer,
     add_rate,
+    get_customer,
     approve_bill,
     bill_lines,
     cancel_bill,
@@ -25,10 +26,13 @@ from services.billing.billing import (
     preview_bill,
     save_profile,
     update_bill,
+    update_customer,
 )
 from services.billing.commerce import (
     add_payment,
     add_supplier,
+    get_supplier,
+    update_supplier,
     balance_of,
     cancel_purchase,
     confirm_purchase,
@@ -79,6 +83,7 @@ def _profile(profile: SellerProfileModel) -> dict:
         "address": profile.address,
         "state": profile.state,
         "phone": profile.phone,
+        "country_code": profile.country_code,
         "gstin": profile.gstin,
         "invoice_prefix": profile.invoice_prefix,
         "terms": profile.terms,
@@ -217,6 +222,37 @@ async def create_customer(
         async with _session(request)() as session:
             customer = await add_customer(session, tenant, body.model_dump())
         return _customer(customer, Decimal("0"))
+    except BillingError as exc:
+        raise _error(exc) from exc
+
+
+@router.get("/customers/{customer_id}")
+async def read_customer(
+    customer_id: UUID,
+    request: Request,
+    tenant: UUID = Depends(get_tenant_id),
+) -> dict:
+    try:
+        async with _session(request)() as session:
+            customer = await get_customer(session, tenant, customer_id)
+            due = await outstanding_for(session, tenant, [customer.id])
+        return _customer(customer, due.get(customer.id, Decimal("0")))
+    except BillingError as exc:
+        raise _error(exc) from exc
+
+
+@router.put("/customers/{customer_id}")
+async def save_customer(
+    customer_id: UUID,
+    body: Payload,
+    request: Request,
+    tenant: UUID = Depends(get_tenant_id),
+) -> dict:
+    try:
+        async with _session(request)() as session:
+            customer = await update_customer(session, tenant, customer_id, body.model_dump())
+            due = await outstanding_for(session, tenant, [customer.id])
+        return _customer(customer, due.get(customer.id, Decimal("0")))
     except BillingError as exc:
         raise _error(exc) from exc
 
@@ -445,6 +481,35 @@ async def create_supplier(
     try:
         async with _session(request)() as session:
             return _supplier(await add_supplier(session, tenant, body.model_dump()))
+    except BillingError as exc:
+        raise _error(exc) from exc
+
+
+@router.get("/suppliers/{supplier_id}")
+async def read_supplier(
+    supplier_id: UUID,
+    request: Request,
+    tenant: UUID = Depends(get_tenant_id),
+) -> dict:
+    try:
+        async with _session(request)() as session:
+            supplier = await get_supplier(session, tenant, supplier_id)
+        return _supplier(supplier)
+    except BillingError as exc:
+        raise _error(exc) from exc
+
+
+@router.put("/suppliers/{supplier_id}")
+async def save_supplier(
+    supplier_id: UUID,
+    body: Payload,
+    request: Request,
+    tenant: UUID = Depends(get_tenant_id),
+) -> dict:
+    try:
+        async with _session(request)() as session:
+            supplier = await update_supplier(session, tenant, supplier_id, body.model_dump())
+        return _supplier(supplier)
     except BillingError as exc:
         raise _error(exc) from exc
 

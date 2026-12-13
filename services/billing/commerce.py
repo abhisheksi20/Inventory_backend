@@ -207,17 +207,56 @@ async def list_suppliers(
     return list((await session.scalars(statement)).all())
 
 
+def _supplier_fields(body: dict) -> dict[str, str]:
+    return {
+        "name": _text(body.get("name"), "name", 200, required=True),
+        "phone": _text(body.get("phone"), "phone", 20),
+        "address": _text(body.get("address"), "address", 2000),
+        "state": _text(body.get("state"), "state", 80),
+        "gstin": _text(body.get("gstin"), "gstin", 15).upper(),
+    }
+
+
+async def get_supplier(
+    session: AsyncSession,
+    tenant_id: UUID,
+    supplier_id: UUID,
+) -> SupplierModel:
+    supplier = await session.get(SupplierModel, supplier_id)
+    if supplier is None or supplier.tenant_id != tenant_id:
+        raise BillingError("supplier was not found")
+    return supplier
+
+
 async def add_supplier(session: AsyncSession, tenant_id: UUID, body: dict) -> SupplierModel:
+    fields = _supplier_fields(body)
     supplier = SupplierModel(
         id=uuid4(),
         tenant_id=tenant_id,
-        name=_text(body.get("name"), "name", 200, required=True),
-        phone=_text(body.get("phone"), "phone", 20),
-        address=_text(body.get("address"), "address", 2000),
-        state=_text(body.get("state"), "state", 80),
-        gstin=_text(body.get("gstin"), "gstin", 15).upper(),
+        name=fields["name"],
+        phone=fields["phone"],
+        address=fields["address"],
+        state=fields["state"],
+        gstin=fields["gstin"],
     )
     session.add(supplier)
+    await session.commit()
+    return supplier
+
+
+async def update_supplier(
+    session: AsyncSession,
+    tenant_id: UUID,
+    supplier_id: UUID,
+    body: dict,
+) -> SupplierModel:
+    supplier = await get_supplier(session, tenant_id, supplier_id)
+    fields = _supplier_fields(body)
+    supplier.name = fields["name"]
+    supplier.phone = fields["phone"]
+    supplier.address = fields["address"]
+    supplier.state = fields["state"]
+    supplier.gstin = fields["gstin"]
     await session.commit()
     return supplier
 

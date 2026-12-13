@@ -20,6 +20,7 @@ class SellerProfileModel(Base):
     address: Mapped[str] = mapped_column(Text, nullable=False, default="")
     state: Mapped[str] = mapped_column(String(80), nullable=False, default="")
     phone: Mapped[str] = mapped_column(String(20), nullable=False, default="")
+    country_code: Mapped[str] = mapped_column(String(2), nullable=False, default="IN")
     gstin: Mapped[str] = mapped_column(String(15), nullable=False, default="")
     invoice_prefix: Mapped[str] = mapped_column(String(16), nullable=False, default="INV")
     terms: Mapped[str] = mapped_column(Text, nullable=False, default="")
@@ -35,6 +36,18 @@ class GstRateModel(Base):
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
     tenant_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False, index=True)
     percent: Mapped[Decimal] = mapped_column(Numeric(5, 2), nullable=False)
+
+
+class CountryGstRateModel(Base):
+    __tablename__ = "billing_country_gst_rates"
+    __table_args__ = (
+        UniqueConstraint("country_code", "percent", name="uq_billing_country_gst_rates"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
+    country_code: Mapped[str] = mapped_column(String(2), nullable=False, index=True)
+    percent: Mapped[Decimal] = mapped_column(Numeric(5, 2), nullable=False)
+    sort_order: Mapped[int] = mapped_column(nullable=False, default=0)
 
 
 class CustomerModel(Base):

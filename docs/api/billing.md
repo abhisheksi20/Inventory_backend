@@ -6,13 +6,15 @@ The browser talks to the unified API on port 8000. Billing and inventory run in 
 
 `GET /api/v1/billing/profile` and `PUT /api/v1/billing/profile`.
 
-Fields: `legal_name`, `address`, `state`, `phone`, `gstin`, `invoice_prefix`, `terms`.
+Fields: `legal_name`, `address`, `state`, `phone`, `country_code` (ISO 3166-1 alpha-2, default `IN`), `gstin`, `invoice_prefix`, `terms`.
 
 An approved bill copies these fields. A later profile change leaves issued bills as they were.
 
 ## GST rates
 
-`GET /api/v1/billing/gst-rates` returns `{ "data": [{ "id", "percent" }] }`.
+The database holds default GST percents per country in `billing_country_gst_rates` (for example India: 0, 5, 12, 18, 28). Each tenant keeps selectable rates in `billing_gst_rates`.
+
+`GET /api/v1/billing/gst-rates` returns `{ "data": [{ "id", "percent" }] }`. When a tenant has no rates yet, the service copies the defaults for the seller profile’s `country_code` into `billing_gst_rates`, then returns them.
 
 `POST /api/v1/billing/gst-rates` with `{ "percent": "18" }` adds one rate. A percent is from 0 to 100 with at most two decimal places. The product stores its own percent. It does not point at a rate row.
 
@@ -20,9 +22,13 @@ An approved bill copies these fields. A later profile change leaves issued bills
 
 `GET /api/v1/billing/customers` and `POST /api/v1/billing/customers`.
 
+`GET /api/v1/billing/customers/{id}` returns one customer with `outstanding` due.
+
+`PUT /api/v1/billing/customers/{id}` updates the same fields as create. A missing customer returns 422.
+
 `GET /api/v1/billing/customers?q=rama` searches name, phone, address, state, and GSTIN and returns at most 20 matches. The bill page uses this search. The customer list omits `q` and returns every customer.
 
-Fields: `name`, `phone`, `address`, `state`, `gstin`. Name is required.
+Fields: `name`, `phone`, `address`, `state`, `gstin`. Name is required. Approved bills keep the customer details copied at approval time; editing a customer does not change past bills.
 
 ## Bills
 
@@ -64,6 +70,8 @@ A confirmed bill includes `paid_total`, `credited_total`, `balance`, `payments`,
 ## Suppliers and purchases
 
 `GET /api/v1/billing/suppliers?q=` and `POST /api/v1/billing/suppliers` use the same fields as a customer, without outstanding.
+
+`GET /api/v1/billing/suppliers/{id}` returns one supplier. `PUT /api/v1/billing/suppliers/{id}` updates the same fields as create. A missing supplier returns 422. Confirmed purchases keep supplier details copied at confirmation time.
 
 `POST /api/v1/billing/purchases` creates a draft. `PUT /api/v1/billing/purchases/{id}` replaces it.
 

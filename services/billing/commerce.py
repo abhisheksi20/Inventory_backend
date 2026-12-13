@@ -193,18 +193,38 @@ async def list_suppliers(
     session: AsyncSession,
     tenant_id: UUID,
     query: str | None = None,
-) -> list[SupplierModel]:
+    offset: int = 0,
+    limit: int = 20,
+) -> tuple[list[SupplierModel], int]:
     statement = select(SupplierModel).where(SupplierModel.tenant_id == tenant_id)
     cleaned = (query or "").strip()
     if cleaned:
         needle = _like(cleaned)
-        statement = statement.where(
+        filters = (
             SupplierModel.name.ilike(needle, escape="\\")
             | SupplierModel.phone.ilike(needle, escape="\\")
             | SupplierModel.gstin.ilike(needle, escape="\\")
-        ).limit(20)
-    statement = statement.order_by(SupplierModel.name)
-    return list((await session.scalars(statement)).all())
+        )
+        statement = statement.where(filters)
+        total = int(
+            await session.scalar(
+                select(func.count())
+                .select_from(SupplierModel)
+                .where(SupplierModel.tenant_id == tenant_id)
+                .where(filters)
+            )
+            or 0
+        )
+        rows = list(
+            (
+                await session.scalars(
+                    statement.order_by(SupplierModel.name).offset(offset).limit(limit)
+                )
+            ).all()
+        )
+        return rows, total
+    rows = list((await session.scalars(statement.order_by(SupplierModel.name))).all())
+    return rows, len(rows)
 
 
 def _supplier_fields(body: dict) -> dict[str, str]:

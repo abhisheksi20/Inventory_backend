@@ -26,7 +26,7 @@ The database holds default GST percents per country in `billing_country_gst_rate
 
 `PUT /api/v1/billing/customers/{id}` updates the same fields as create. A missing customer returns 422.
 
-`GET /api/v1/billing/customers?q=rama` searches name, phone, address, state, and GSTIN and returns at most 20 matches. The bill page uses this search. The customer list omits `q` and returns every customer.
+`GET /api/v1/billing/customers?q=rama` searches name, phone, address, state, and GSTIN. Use `offset` and `limit` (default 20, max 100) to page results; the response includes `meta: { offset, limit, total }`. The bill page uses this search. The customer list omits `q` and returns every customer.
 
 Fields: `name`, `phone`, `address`, `state`, `gstin`. Name is required. Approved bills keep the customer details copied at approval time; editing a customer does not change past bills.
 
@@ -69,7 +69,7 @@ A confirmed bill includes `paid_total`, `credited_total`, `balance`, `payments`,
 
 ## Suppliers and purchases
 
-`GET /api/v1/billing/suppliers?q=` and `POST /api/v1/billing/suppliers` use the same fields as a customer, without outstanding.
+`GET /api/v1/billing/suppliers?q=` supports `offset` and `limit` when searching, with `meta` in the response. `POST /api/v1/billing/suppliers` uses the same fields as a customer, without outstanding.
 
 `GET /api/v1/billing/suppliers/{id}` returns one supplier. `PUT /api/v1/billing/suppliers/{id}` updates the same fields as create. A missing supplier returns 422. Confirmed purchases keep supplier details copied at confirmation time.
 

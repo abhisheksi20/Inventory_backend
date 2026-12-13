@@ -201,14 +201,22 @@ async def read_customers(
     request: Request,
     tenant: UUID = Depends(get_tenant_id),
     q: str | None = Query(default=None, max_length=200),
+    offset: int = Query(default=0, ge=0),
+    limit: int = Query(default=20, ge=1, le=100),
 ) -> dict:
     async with _session(request)() as session:
-        customers = await list_customers(session, tenant, q)
+        customers, total = await list_customers(session, tenant, q, offset, limit)
         due = await outstanding_for(session, tenant, [customer.id for customer in customers])
+    cleaned = (q or "").strip()
     return {
         "data": [
             _customer(customer, due.get(customer.id, Decimal("0"))) for customer in customers
-        ]
+        ],
+        "meta": {
+            "offset": offset if cleaned else 0,
+            "limit": limit if cleaned else len(customers),
+            "total": total,
+        },
     }
 
 
@@ -466,10 +474,20 @@ async def read_suppliers(
     request: Request,
     tenant: UUID = Depends(get_tenant_id),
     q: str | None = Query(default=None, max_length=200),
+    offset: int = Query(default=0, ge=0),
+    limit: int = Query(default=20, ge=1, le=100),
 ) -> dict:
     async with _session(request)() as session:
-        suppliers = await list_suppliers(session, tenant, q)
-    return {"data": [_supplier(row) for row in suppliers]}
+        suppliers, total = await list_suppliers(session, tenant, q, offset, limit)
+    cleaned = (q or "").strip()
+    return {
+        "data": [_supplier(row) for row in suppliers],
+        "meta": {
+            "offset": offset if cleaned else 0,
+            "limit": limit if cleaned else len(suppliers),
+            "total": total,
+        },
+    }
 
 
 @router.post("/suppliers", status_code=201)

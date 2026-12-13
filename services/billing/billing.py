@@ -6,7 +6,7 @@ from decimal import Decimal, InvalidOperation
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import delete, or_, select
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from services.billing.inventory_client import InventoryClient, InventoryError
@@ -187,22 +187,40 @@ async def list_customers(
     session: AsyncSession,
     tenant_id: UUID,
     query: str | None = None,
-) -> list[CustomerModel]:
+    offset: int = 0,
+    limit: int = 20,
+) -> tuple[list[CustomerModel], int]:
     statement = select(CustomerModel).where(CustomerModel.tenant_id == tenant_id)
     cleaned = (query or "").strip()
     if cleaned:
         needle = _like(cleaned)
-        statement = statement.where(
-            or_(
-                CustomerModel.name.ilike(needle, escape="\\"),
-                CustomerModel.phone.ilike(needle, escape="\\"),
-                CustomerModel.address.ilike(needle, escape="\\"),
-                CustomerModel.state.ilike(needle, escape="\\"),
-                CustomerModel.gstin.ilike(needle, escape="\\"),
+        filters = or_(
+            CustomerModel.name.ilike(needle, escape="\\"),
+            CustomerModel.phone.ilike(needle, escape="\\"),
+            CustomerModel.address.ilike(needle, escape="\\"),
+            CustomerModel.state.ilike(needle, escape="\\"),
+            CustomerModel.gstin.ilike(needle, escape="\\"),
+        )
+        statement = statement.where(filters)
+        total = int(
+            await session.scalar(
+                select(func.count())
+                .select_from(CustomerModel)
+                .where(CustomerModel.tenant_id == tenant_id)
+                .where(filters)
             )
-        ).limit(20)
-    statement = statement.order_by(CustomerModel.name)
-    return list((await session.scalars(statement)).all())
+            or 0
+        )
+        rows = list(
+            (
+                await session.scalars(
+                    statement.order_by(CustomerModel.name).offset(offset).limit(limit)
+                )
+            ).all()
+        )
+        return rows, total
+    rows = list((await session.scalars(statement.order_by(CustomerModel.name))).all())
+    return rows, len(rows)
 
 
 def _parse_day(value: str | None, field: str):
